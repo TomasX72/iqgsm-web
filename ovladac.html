@@ -54,6 +54,11 @@
   }
   #bubble.open  { background: linear-gradient(180deg, var(--green), var(--green-d)); }
   #bubble.close { background: linear-gradient(180deg, var(--red), var(--red-d)); }
+  #bubble.wait  {                        /* zjišťuji stav…: zařízení ještě neodpovědělo */
+    color: #f1dc9a; font-size: clamp(14px, 4.2vw, 17px); letter-spacing: .04em;
+    background: linear-gradient(180deg, #6b5c33, #4d4224); animation: breathe 1.6s ease-in-out infinite;
+  }
+  @keyframes breathe { 50% { opacity: .65; } }
   #bubble.hide  { visibility: hidden; }  /* stav zatím neznámý (R1 vstup nemá) – místo zůstává */
   #upd { font-size: 12px; color: var(--muted); margin: 8px 0 22px; min-height: 15px; }
 
@@ -88,7 +93,7 @@
       <div class="brand">iQGSM</div>
       <div id="conn" class="conn"><i class="dot"></i><span id="connText">připojuji…</span></div>
     </div>
-    <div id="bubble" class="hide">—</div>
+    <div id="bubble" class="wait">zjišťuji stav…</div>
     <div id="upd"></div>
     <button id="btn" type="button">BRÁNA</button>
     <div id="msg"></div>
@@ -114,7 +119,7 @@ const INFO_WAIT_MS = 4000;    // max. čekání na odpověď INFO
 const OFFLINE_MISSED = 2;     // "zařízení off-line" po tolika dotazech INFO bez odpovědi za sebou
 const OFFLINE_BROKER_MS = 30000; // nebo po přerušení spojení se serverem delším než 30 s
 const RETRY_POLL_MS = 5000;   // po dotazu bez odpovědi další dotaz za 5 s (rychlé zjištění výpadku)
-const KEY_IN = "iq_in1_" + cfg.imei;  // poslední známý stav IN1 (zobrazí se hned po otevření)
+const KEY_IN = "iq_in1_" + cfg.imei;  // poslední známý stav IN1 (zobrazí se až po odpovědi zařízení)
 
 let client = null;
 let online = false;           // spojení s brokerem
@@ -140,8 +145,9 @@ function topic(s) { return "iqgsm/" + cfg.imei + "/" + s; }
 function msg(text) { $("msg").textContent = text || ""; }
 
 // ---------------------------------------------------------------------------
-// Bublina: stav IN1 (rozpojeno = OTEVŘENO, sepnuto = ZAVŘENO); během krátkého přepojení
-// zůstává poslední stav, "zařízení off-line" až při skutečném výpadku
+// Bublina: stav IN1 (rozpojeno = OTEVŘENO, sepnuto = ZAVŘENO); dokud zařízení od otevření
+// stránky (nebo návratu z pozadí) neodpoví, "zjišťuji stav…" – uložený stav nemusí platit;
+// "zařízení off-line" při skutečném výpadku
 // ---------------------------------------------------------------------------
 function deviceOffline() {
   return missed >= OFFLINE_MISSED || (!online && Date.now() - offSince > OFFLINE_BROKER_MS);
@@ -165,6 +171,7 @@ function bubble() {
   connInfo();
   const b = $("bubble");
   if (deviceOffline())        { b.textContent = "zařízení off-line"; b.className = ""; }
+  else if (!seen)             { b.textContent = "zjišťuji stav…"; b.className = "wait"; }
   else if (input === "open")  { b.textContent = "OTEVŘENO"; b.className = "open"; }
   else if (input === "close") { b.textContent = "ZAVŘENO";  b.className = "close"; }
   else                        { b.className = "hide"; }
@@ -338,7 +345,7 @@ function fail() {
 }
 
 $("btn").addEventListener("click", press);
-bubble();                                         // hned poslední známý stav
+bubble();                                         // zjišťuji stav… do první odpovědi zařízení
 connect();
 </script>
 </body>
