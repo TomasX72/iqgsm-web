@@ -111,12 +111,14 @@ const FAST_WINDOW_MS = 30000; // ... po dobu 30 s (sledování otevírání brá
 const INFO_WAIT_MS = 4000;    // max. čekání na odpověď INFO
 const OFFLINE_MISSED = 2;     // "zařízení off-line" po tolika dotazech INFO bez odpovědi za sebou
 const OFFLINE_BROKER_MS = 30000; // nebo po přerušení spojení se serverem delším než 30 s
+const RETRY_POLL_MS = 5000;   // po dotazu bez odpovědi další dotaz za 5 s (rychlé zjištění výpadku)
 const KEY_IN = "iq_in1_" + cfg.imei;  // poslední známý stav IN1 (zobrazí se hned po otevření)
 
 let client = null;
 let online = false;           // spojení s brokerem
 let offSince = Date.now();    // od kdy je spojení s brokerem přerušené
 let missed = 0;               // dotazy INFO bez odpovědi za sebou
+let seen = false;             // zařízení od otevření stránky alespoň jednou odpovědělo
 let input = localStorage.getItem(KEY_IN);   // "open" / "close" / null (neznámý; R1 vstup nemá)
 let waiting = false;          // čeká se na potvrzení povelu tlačítka
 let timer = null;
@@ -141,11 +143,17 @@ function deviceOffline() {
 }
 
 function connInfo() {
-  // připojeno / připojuji… (prvních 5 s výpadku, bez rušivého přeblikávání) / nepřipojeno
+  // vpravo nahoře: připojeno = telefon online, spojení se serverem a zařízení odpovídá;
+  // připojuji… jen prvních 5 s přepojování; jinak nepřipojeno (červená)
   const c = $("conn");
-  if (online)                              { $("connText").textContent = "připojeno";   c.className = "conn ok"; }
-  else if (Date.now() - offSince < 5000)   { $("connText").textContent = "připojuji…";  c.className = "conn"; }
-  else                                     { $("connText").textContent = "nepřipojeno"; c.className = "conn bad"; }
+  let ok = false, text = "nepřipojeno";
+  if (!navigator.onLine)                        text = "nepřipojeno";
+  else if (!online)                             text = (Date.now() - offSince < 5000) ? "připojuji…" : "nepřipojeno";
+  else if (missed > 0 || deviceOffline())       text = "nepřipojeno";
+  else if (!seen)                               text = "připojuji…";   // čeká se na první odpověď zařízení
+  else                                          { ok = true; text = "připojeno"; }
+  $("connText").textContent = text;
+  c.className = ok ? "conn ok" : (text === "připojuji…" ? "conn" : "conn bad");
 }
 
 function bubble() {
@@ -181,7 +189,7 @@ function connect() {
   }
   client = mqtt.connect(cfg.broker, {
     clientId: "iqgsm-ovl-" + Math.random().toString(16).slice(2, 10),
-    clean: true, keepalive: 60, reconnectPeriod: 2000, connectTimeout: 10000
+    clean: true, keepalive: 20, reconnectPeriod: 2000, connectTimeout: 10000
   });
   client.on("connect", () => {
     client.subscribe([topic("resp"), topic("state")], { qos: 1 });
@@ -196,6 +204,7 @@ function connect() {
 
 function onMessage(t, m) {
   missed = 0;                                     // zařízení žije
+  seen = true;
   if (t.endsWith("/state")) {                     // okamžitá změna IN1 ze zařízení
     if (m === "IN1:open") setInput("open");
     else if (m === "IN1:close") setInput("close");
@@ -235,9 +244,13 @@ function infoDone(answered) {
 setInterval(() => {
   bubble();                                       // vyhodnocení výpadku
   if (!online || waiting || infoPending || document.hidden) return;
-  const period = Date.now() < fastUntil ? FAST_POLL_MS : POLL_MS;
+  const period = missed > 0 ? RETRY_POLL_MS : (Date.now() < fastUntil ? FAST_POLL_MS : POLL_MS);
   if (Date.now() - lastPoll >= period) poll();
 }, 250);
+
+// výpadek internetu v telefonu: hned nepřipojeno, po návratu hned nové připojení
+window.addEventListener("offline", () => setOnline(false));
+window.addEventListener("online", () => { if (client) client.reconnect(); });
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
