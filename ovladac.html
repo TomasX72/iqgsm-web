@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#14181a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>iQGSM ovladač</title>
-<!-- Zjednodušený ovladač: jedno tlačítko (povel ON = impulz relé podle TIMER) a stav vstupu IN1.
+<!-- Zjednodušený ovladač: bublina se stavem vstupu IN1 a jedno tlačítko (povel ON = impulz relé podle TIMER).
      IMEI, heslo, broker a název tlačítka se berou z nastavení hlavní stránky (index.html). -->
 <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
 <style>
@@ -26,47 +26,47 @@
   }
   .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; padding: 24px 0 8px; }
 
-  /* Hlavní tlačítko: velké, oblé (jako tlačítka na hlavní stránce) */
-  #btn {
-    width: 88vw; max-width: 440px; height: 46vh; max-height: 420px; min-height: 240px;
-    border-radius: 36px; border: 0; color: #fff; cursor: pointer; position: relative;
-    font-weight: 800; letter-spacing: .06em; font-size: clamp(34px, 13vw, 64px);
-    background: linear-gradient(180deg, var(--red), var(--red-d));
-    box-shadow: 0 14px 34px rgba(0,0,0,.55), inset 0 3px 0 rgba(255,255,255,.18);
-    transition: background .25s, transform .08s;
-  }
-  #btn:active { transform: scale(.98); }
-  #btn.ok   { background: linear-gradient(180deg, var(--green), var(--green-d)); }
-  #btn.fail { background: linear-gradient(180deg, var(--grey), var(--grey-d)); animation: shake .35s; }
-  #btn.wait::after {                    /* pulzující rámeček: povel odeslán, čeká se na potvrzení */
-    content: ""; position: absolute; inset: -9px; border-radius: 44px;
-    border: 4px solid rgba(255,255,255,.55); animation: pulse 1s ease-out infinite;
-  }
-   pulse { from { opacity: 1; transform: scale(.98); } to { opacity: 0; transform: scale(1.04); } }
-   shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
-
-  /* Stavová bublina na tlačítku: nepřipojeno / OTEVŘENO / ZAVŘENO */
+  /* Stavová bublina nad tlačítkem: nepřipojeno / OTEVŘENO / ZAVŘENO */
   #bubble {
-    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
-    padding: 8px 20px; border-radius: 999px; white-space: nowrap;
-    font-size: clamp(14px, 4.4vw, 19px); font-weight: 800; letter-spacing: .08em;
+    padding: 10px 26px; border-radius: 999px; white-space: nowrap;
+    font-size: clamp(16px, 5vw, 21px); font-weight: 800; letter-spacing: .08em;
     color: #fff; background: linear-gradient(180deg, var(--grey), var(--grey-d));
-    border: 2px solid rgba(255,255,255,.65); box-shadow: 0 4px 12px rgba(0,0,0,.35);
+    box-shadow: 0 6px 16px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.18);
     transition: background .3s;
   }
   #bubble.open  { background: linear-gradient(180deg, var(--green), var(--green-d)); }
   #bubble.close { background: linear-gradient(180deg, var(--red), var(--red-d)); }
-  #bubble.hide  { display: none; }
-  #label { display: block; margin-top: 24px; }
+  #upd { font-size: 12px; color: var(--muted); margin: 8px 0 26px; min-height: 15px; }
 
-  #msg { min-height: 20px; font-size: 14px; color: var(--muted); text-align: center; padding: 14px 20px 0; }
+  /* Hlavní tlačítko: oblý obdélník */
+  #btn {
+    width: 68vw; max-width: 300px; height: 150px;
+    border-radius: 28px; border: 0; color: #fff; cursor: pointer; position: relative;
+    font-weight: 800; letter-spacing: .06em; font-size: clamp(28px, 9vw, 42px);
+    background: linear-gradient(180deg, var(--red), var(--red-d));
+    box-shadow: 0 12px 28px rgba(0,0,0,.5), inset 0 3px 0 rgba(255,255,255,.18);
+    transition: background .25s, transform .08s;
+  }
+  #btn:active { transform: scale(.97); }
+  #btn.ok   { background: linear-gradient(180deg, var(--green), var(--green-d)); }
+  #btn.fail { background: linear-gradient(180deg, var(--grey), var(--grey-d)); animation: shake .35s; }
+  #btn.wait::after {                    /* pulzující rámeček: povel odeslán, čeká se na potvrzení */
+    content: ""; position: absolute; inset: -8px; border-radius: 34px;
+    border: 3px solid rgba(255,255,255,.55); animation: pulse 1s ease-out infinite;
+  }
+  @keyframes pulse { from { opacity: 1; transform: scale(.98); } to { opacity: 0; transform: scale(1.05); } }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+
+  #msg { min-height: 20px; font-size: 14px; color: var(--muted); text-align: center; padding: 16px 20px 0; }
   .cfg { color: var(--muted); font-size: 15px; text-decoration: none; padding: 10px 20px 28px; }
   .cfg:active { color: var(--fg); }
 </style>
 </head>
 <body>
 <div class="stage">
-  <button id="btn" type="button"><span id="bubble">nepřipojeno</span><span id="label">BRÁNA</span></button>
+  <div id="bubble">nepřipojeno</div>
+  <div id="upd"></div>
+  <button id="btn" type="button">BRÁNA</button>
   <div id="msg"></div>
 </div>
 <a class="cfg" href="index.html">Nastavení a správa zařízení ›</a>
@@ -82,30 +82,50 @@ const cfg = {
 };
 const CONFIRM_MS = 1000;      // zelená po potvrzení povelu
 const TIMEOUT_MS = 6000;      // bez odpovědi zařízení -> šedá
-let client = null;
-let waiting = false;
-let timer = null;
-let online = false;           // spojení s brokerem
-let input = null;             // poslední stav IN1: "open" / "close" / null (neznámý, R1)
+const POLL_MS = 30000;        // pravidelné ověření stavu IN1 dotazem INFO (jen při otevřené stránce)
+const INFO_WAIT_MS = 4000;    // max. čekání na odpověď INFO
 
-$("label").textContent = cfg.label;
+let client = null;
+let online = false;           // spojení s brokerem
+let input = null;             // stav IN1: "open" / "close" / null (neznámý; R1 vstup nemá)
+let waiting = false;          // čeká se na potvrzení povelu tlačítka
+let timer = null;
+let infoPending = false;      // čeká se na odpověď INFO (zařízení zpracuje jen jeden povel)
+let infoTimer = null;
+let pressQueued = false;      // stisk během dotazu INFO se odešle po jeho odpovědi
+
+$("btn").textContent = cfg.label;
 document.title = cfg.label + " – iQGSM";
 
 function topic(s) { return "iqgsm/" + cfg.imei + "/" + s; }
-
 function msg(text) { $("msg").textContent = text || ""; }
 
-// Bublina na tlačítku: bez spojení "nepřipojeno", jinak stav IN1 (u R1 bez vstupu skrytá)
+// ---------------------------------------------------------------------------
+// Bublina: bez spojení "nepřipojeno", jinak stav IN1 (rozpojeno = OTEVŘENO, sepnuto = ZAVŘENO)
+// ---------------------------------------------------------------------------
 function bubble() {
   const b = $("bubble");
-  if (!online)                 { b.textContent = "nepřipojeno"; b.className = ""; }
-  else if (input === "open")   { b.textContent = "OTEVŘENO";    b.className = "open"; }
-  else if (input === "close")  { b.textContent = "ZAVŘENO";     b.className = "close"; }
-  else                         { b.className = "hide"; }
+  if (!online)                { b.textContent = "nepřipojeno"; b.className = ""; }
+  else if (input === "open")  { b.textContent = "OTEVŘENO";    b.className = "open"; }
+  else if (input === "close") { b.textContent = "ZAVŘENO";     b.className = "close"; }
+  else                        { b.textContent = "připojeno";   b.className = ""; }
 }
 
-function setOnline(ok) { online = ok; bubble(); }
+function setInput(v) {
+  input = v;
+  $("upd").textContent = "stav " + new Date().toLocaleTimeString("cs-CZ");
+  bubble();
+}
 
+function setOnline(ok) {
+  online = ok;
+  if (!ok) $("upd").textContent = "";
+  bubble();
+}
+
+// ---------------------------------------------------------------------------
+// Spojení s brokerem
+// ---------------------------------------------------------------------------
 function connect() {
   if (!/^\d{14,15}$/.test(cfg.imei)) {
     msg("Nejdřív v nastavení zadej IMEI a heslo.");
@@ -118,31 +138,61 @@ function connect() {
   client.on("connect", () => {
     client.subscribe([topic("resp"), topic("state")], { qos: 1 });
     setOnline(true);
+    poll();
   });
   client.on("reconnect", () => setOnline(false));
   client.on("offline", () => setOnline(false));
   client.on("close", () => setOnline(false));
-  client.on("message", (t, payload) => {
-    const m = payload.toString();
-    if (t.endsWith("/state")) {
-      // rozpojený kontakt IN1 = OTEVŘENO (zelená), sepnutý = ZAVŘENO (červená)
-      if (m === "IN1:open") input = "open";
-      else if (m === "IN1:close") input = "close";
-      bubble();
-      return;
-    }
-    if (!waiting) return;                         // jiné odpovědi (např. z hlavní stránky) nezajímají
-    if (m === "OK") done(true, "");
-    else if (m === "ERROR") done(false, "Zařízení povel odmítlo (heslo?).");
-  });
+  client.on("message", (t, payload) => onMessage(t, payload.toString()));
 }
 
+function onMessage(t, m) {
+  if (t.endsWith("/state")) {                     // okamžitá změna IN1 ze zařízení
+    if (m === "IN1:open") setInput("open");
+    else if (m === "IN1:close") setInput("close");
+    return;
+  }
+  const inp = m.match(/INPUT:\s*(open|close)/i);   // odpověď INFO
+  if (inp || m.startsWith("Info:")) {
+    if (inp) setInput(inp[1].toLowerCase());
+    infoDone();
+    return;
+  }
+  if (!waiting) return;                           // jiné odpovědi (např. z hlavní stránky) nezajímají
+  if (m === "OK") done(true, "");
+  else if (m === "ERROR") done(false, "Zařízení povel odmítlo (heslo?).");
+}
+
+// ---------------------------------------------------------------------------
+// Pravidelné ověření stavu (INFO), jen když je stránka vidět a nic jiného neběží
+// ---------------------------------------------------------------------------
+function poll() {
+  if (!online || waiting || infoPending || document.hidden) return;
+  infoPending = true;
+  client.publish(topic("cmd"), cfg.psw + " INFO", { qos: 1 });
+  infoTimer = setTimeout(infoDone, INFO_WAIT_MS);
+}
+
+function infoDone() {
+  clearTimeout(infoTimer);
+  if (!infoPending) return;
+  infoPending = false;
+  if (pressQueued) { pressQueued = false; press(); }
+}
+
+setInterval(poll, POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+// ---------------------------------------------------------------------------
+// Tlačítko: povel ON, potvrzení OK -> 1 s zelená
+// ---------------------------------------------------------------------------
 function press() {
   if (waiting) return;
   if (!client || !client.connected) { msg("Není spojení se serverem."); fail(); return; }
   waiting = true;
   msg("");
   $("btn").className = "wait";
+  if (infoPending) { pressQueued = true; waiting = false; $("btn").className = "wait"; return; }
   client.publish(topic("cmd"), cfg.psw + " ON", { qos: 1 });
   timer = setTimeout(() => done(false, "Zařízení neodpovídá."), TIMEOUT_MS);
 }
