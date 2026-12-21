@@ -41,6 +41,8 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); transition: background .3s; }
   .conn.ok .dot { background: #3fbf68; box-shadow: 0 0 6px rgba(63,191,104,.6); }
   .conn.bad .dot { background: #e0574f; }
+  .conn.wait .dot { background: #e6b422; box-shadow: 0 0 6px rgba(230,180,34,.55); animation: blink 1s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
 
   /* Stavová bublina nad tlačítkem: nepřipojeno / OTEVŘENO / ZAVŘENO */
   #bubble {
@@ -127,6 +129,9 @@ let infoTimer = null;
 let lastPoll = 0;
 let fastUntil = 0;
 let pressQueued = false;      // stisk během dotazu INFO se odešle po jeho odpovědi
+let pendingPress = false;     // stisk během přepojování: odešle se hned po připojení
+let pressTimer = null;
+let hiddenAt = 0;             // kdy stránka odešla na pozadí
 
 $("btn").textContent = cfg.label;
 document.title = cfg.label + " – iQGSM";
@@ -143,8 +148,8 @@ function deviceOffline() {
 }
 
 function connInfo() {
-  // vpravo nahoře: připojeno = telefon online, spojení se serverem a zařízení odpovídá;
-  // připojuji… jen prvních 5 s přepojování; jinak nepřipojeno (červená)
+  // vpravo nahoře: připojeno (zelená) = telefon online, spojení se serverem a zařízení skutečně odpovídá;
+  // připojuji… (žlutá) = hledá spojení nebo čeká na první odpověď zařízení; jinak nepřipojeno (červená)
   const c = $("conn");
   let ok = false, text = "nepřipojeno";
   if (!navigator.onLine)                        text = "nepřipojeno";
@@ -153,7 +158,7 @@ function connInfo() {
   else if (!seen)                               text = "připojuji…";   // čeká se na první odpověď zařízení
   else                                          { ok = true; text = "připojeno"; }
   $("connText").textContent = text;
-  c.className = ok ? "conn ok" : (text === "připojuji…" ? "conn" : "conn bad");
+  c.className = ok ? "conn ok" : (text === "připojuji…" ? "conn wait" : "conn bad");
 }
 
 function bubble() {
@@ -195,14 +200,28 @@ function connect() {
     client.subscribe([topic("resp"), topic("state")], { qos: 1 });
     setOnline(true);
     lastPoll = 0;                                 // hned ověřit stav
+    if (pendingPress) {                           // stisk z doby přepojování
+      pendingPress = false;
+      clearTimeout(pressTimer);
+      msg("");
+      press();
+    }
   });
   client.on("reconnect", () => setOnline(false));
   client.on("offline", () => setOnline(false));
   client.on("close", () => setOnline(false));
-  client.on("message", (t, payload) => onMessage(t, payload.toString()));
+  client.on("message", (t, payload, packet) => onMessage(t, payload.toString(), packet.retain));
 }
 
-function onMessage(t, m) {
+function onMessage(t, m, retained) {
+  if (retained) {
+    // uložený poslední stav ze serveru (přijde hned po připojení, i když je zařízení vypnuté):
+    // jen zobrazit, nedokazuje, že zařízení žije
+    if (m === "IN1:open") input = "open";
+    else if (m === "IN1:close") input = "close";
+    bubble();
+    return;
+  }
   missed = 0;                                     // zařízení žije
   seen = true;
   if (t.endsWith("/state")) {                     // okamžitá změna IN1 ze zařízení
@@ -253,8 +272,20 @@ window.addEventListener("offline", () => setOnline(false));
 window.addEventListener("online", () => { if (client) client.reconnect(); });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
-  if (!online) offSince = Date.now();             // po návratu do stránky dát čas na přepojení
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  // po pobytu na pozadí (zamčený telefon, jiná aplikace) bývá spojení uspané, často i bez hlášení:
+  // založit nové a znovu ověřit, že zařízení odpovídá
+  if (client && Date.now() - hiddenAt > 3000) {
+    client.removeAllListeners();                  // staré spojení už nesmí měnit stav
+    client.end(true);
+    clearTimeout(infoTimer);
+    infoPending = false;
+    client = null;
+    online = false;
+    connect();
+  }
+  offSince = Date.now();
+  seen = false;
   missed = 0;
   lastPoll = 0;                                   // hned ověřit stav
   bubble();
@@ -264,8 +295,21 @@ document.addEventListener("visibilitychange", () => {
 // Tlačítko: povel ON, potvrzení OK -> 1 s zelená
 // ---------------------------------------------------------------------------
 function press() {
-  if (waiting) return;
-  if (!client || !client.connected) { msg("Není spojení se serverem."); fail(); return; }
+  if (waiting || pendingPress) return;
+  if (!client) { msg("Nejdřív v nastavení zadej IMEI a heslo."); fail(); return; }
+  if (!client.connected) {
+    // spojení se právě obnovuje (např. po odemčení telefonu): povel odeslat hned po připojení
+    pendingPress = true;
+    $("btn").className = "wait";
+    msg("připojuji…");
+    client.reconnect();
+    pressTimer = setTimeout(() => {
+      if (!pendingPress) return;
+      pendingPress = false;
+      done(false, "Není spojení se serverem.");
+    }, 10000);
+    return;
+  }
   waiting = true;
   msg("");
   $("btn").className = "wait";
