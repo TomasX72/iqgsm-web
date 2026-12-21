@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f6f43">
+<title>iQGSM – datové ovládání (test)</title>
+<!-- Zkušební ovládání iQGSM přes MQTT (větev mqtt-test). Povely mají stejný tvar jako SMS. -->
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  :root { --g:#1f6f43; --r:#b3261e; --b:#e8eef0; --t:#1b1b1b; --m:#5f6b6d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--t); background:#f6f8f8; }
+  header { background:var(--g); color:#fff; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  #conn { font-size:13px; padding:4px 10px; border-radius:12px; background:rgba(255,255,255,.2); }
+  main { padding:12px; max-width:640px; margin:0 auto; }
+  section { background:#fff; border-radius:12px; padding:12px; margin-bottom:12px; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  h2 { font-size:15px; margin:0 0 10px; color:var(--m); font-weight:600; }
+  .row { display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  .row > * { flex:1 1 0; min-width:0; }
+  input, select { font-size:16px; padding:10px; border:1px solid #c9d2d4; border-radius:8px; width:100%; background:#fff; }
+  button { font-size:16px; padding:12px 10px; border:0; border-radius:10px; background:var(--b); color:var(--t); cursor:pointer; }
+  button:active { filter:brightness(.92); }
+  button.big { font-size:20px; padding:20px 10px; font-weight:600; color:#fff; }
+  .on { background:var(--g); }
+  .off { background:var(--r); }
+  #state { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; }
+  #state div { background:var(--b); border-radius:10px; padding:8px 4px; }
+  #state b { display:block; font-size:18px; }
+  #state span { font-size:12px; color:var(--m); }
+  #log { font-family: ui-monospace, Consolas, monospace; font-size:12px; white-space:pre-wrap; max-height:320px; overflow:auto; background:#0f1a1c; color:#d8e2e3; border-radius:8px; padding:8px; }
+  .tx { color:#8ab4f8; } .rx { color:#a8dab5; } .er { color:#f28b82; }
+  details summary { cursor:pointer; color:var(--m); font-weight:600; font-size:15px; }
+  #pbTable { max-height:360px; overflow:auto; border:1px solid #dde4e5; border-radius:8px; margin-bottom:8px; }
+  #pbTable table { width:100%; border-collapse:collapse; font-size:15px; }
+  #pbTable td { padding:6px 8px; border-bottom:1px solid #eef2f2; }
+  #pbTable td.pos { color:var(--m); width:3.5em; text-align:right; }
+  #pbTable td.act { width:1%; }
+  #pbTable button { padding:6px 10px; font-size:13px; background:#f6dcda; }
+  #pbTable:empty { display:none; }
+  .hint { font-size:12px; color:var(--m); margin:4px 0 0; }
+</style>
+</head>
+<body>
+<header><h1>iQGSM</h1><span id="conn">odpojeno</span></header>
+<main>
+
+<section>
+  <div id="state">
+    <div><b id="sOut">–</b><span>výstup OUT</span></div>
+    <div><b id="sSig">–</b><span>signál</span></div>
+    <div><b id="sRtt">–</b><span>odezva</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <button class="big on" onclick="cmd('ON')">ZAPNOUT</button>
+    <button class="big off" onclick="cmd('OFF')">VYPNOUT</button>
+  </div>
+  <div class="row">
+    <button onclick="cmd('INFO')">INFO</button>
+    <button onclick="cmd('CONFIG')">CONFIG</button>
+    <button onclick="loadList()">SEZNAM</button>
+  </div>
+</section>
+
+<section>
+  <h2>Telefonní seznam</h2>
+  <div class="row">
+    <button onclick="loadList()">Načíst telefonní seznam</button>
+  </div>
+  <div id="pbInfo" class="hint"></div>
+  <div class="row"><input id="pbSearch" type="search" placeholder="hledat v seznamu (část čísla)" oninput="renderList()"></div>
+  <div id="pbTable"></div>
+  <h2 style="margin-top:12px">Přidat / smazat / najít</h2>
+  <div class="row"><input id="num" type="tel" placeholder="+420605123456, 605123457"></div>
+  <div class="row">
+    <button onclick="cmdArg('ADD','num')">ADD</button>
+    <button onclick="cmdArg('DEL','num')">DEL</button>
+    <button onclick="cmdArg('FIND','num')">FIND</button>
+  </div>
+  <p class="hint">ADD / DEL až 10 čísel oddělených čárkou.</p>
+</section>
+
+<section>
+  <details>
+    <summary>Nastavení zařízení</summary>
+    <div class="row" style="margin-top:10px">
+      <input id="timer" placeholder="TIMER hh:mm:ss nebo 0">
+      <button onclick="cmdArg('TIMER','timer')">TIMER</button>
+    </div>
+    <div class="row">
+      <select id="ring"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+      <button onclick="cmdArg('RING','ring')">RING</button>
+    </div>
+    <div class="row">
+      <select id="control">
+        <option value="1">1 – prozvonění</option><option value="2">2 – SMS</option>
+        <option value="3" selected>3 – prozvonění + SMS</option><option value="4">4 – libovolné číslo</option>
+      </select>
+      <button onclick="cmdArg('CONTROL','control')">CONTROL</button>
+    </div>
+    <div class="row">
+      <input id="texton" placeholder="TEXTON (max. 16 znaků)">
+      <button onclick="cmdArg('TEXTON','texton')">TEXTON</button>
+    </div>
+    <div class="row">
+      <input id="textoff" placeholder="TEXTOFF (max. 16 znaků)">
+      <button onclick="cmdArg('TEXTOFF','textoff')">TEXTOFF</button>
+    </div>
+    <div class="row">
+      <button onclick="cmd('LOCK')">LOCK</button>
+      <button onclick="cmd('UNLOCK')">UNLOCK</button>
+    </div>
+    <div class="row">
+      <input id="newpsw" type="tel" placeholder="nové heslo (4 číslice)">
+      <button onclick="changePsw()">PSW</button>
+    </div>
+    <p class="hint">Jen iQGSM-R4:</p>
+    <div class="row">
+      <input id="numal" type="tel" placeholder="NUMAL alarmové číslo">
+      <button onclick="cmdArg('NUMAL','numal')">NUMAL</button>
+      <button onclick="cmd('DELAL')">DELAL</button>
+    </div>
+    <div class="row">
+      <input id="delay" placeholder="DELAY hh:mm:ss nebo 0">
+      <button onclick="cmdArg('DELAY','delay')">DELAY</button>
+    </div>
+  </details>
+</section>
+
+<section>
+  <h2>Libovolný příkaz (bez hesla, doplní se samo)</h2>
+  <div class="row">
+    <input id="free" placeholder="např. INFO">
+    <button onclick="cmdArg('', 'free')">Odeslat</button>
+  </div>
+</section>
+
+<section>
+  <h2>Komunikace</h2>
+  <div id="log"></div>
+</section>
+
+<section>
+  <details id="setup">
+    <summary>Připojení</summary>
+    <div class="row" style="margin-top:10px"><input id="imei" type="tel" placeholder="IMEI zařízení (15 číslic)"></div>
+    <div class="row"><input id="psw" type="password" inputmode="numeric" placeholder="heslo zařízení (1234)"></div>
+    <div class="row"><input id="broker" placeholder="wss://broker.hivemq.com:8884/mqtt"></div>
+    <div class="row"><button onclick="saveAndConnect()">Uložit a připojit</button></div>
+    <p class="hint">IMEI najdeš ve výpisu RA1 (topic iqgsm/&lt;IMEI&gt;/cmd) nebo na štítku modulu.
+      Zkušební veřejný broker: povely a heslo může vidět kdokoli, kdo zná IMEI – jen pro vývojovou desku!</p>
+  </details>
+</section>
+
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cfg = {
+  imei: localStorage.getItem("iq_imei") || "",
+  psw: localStorage.getItem("iq_psw") || "1234",
+  broker: localStorage.getItem("iq_broker") || "wss://broker.hivemq.com:8884/mqtt"
+};
+let client = null;
+let sentAt = 0;
+
+// Fronta povelů: zařízení zpracuje vždy jen jeden povel, další pošleme až po odpovědi.
+const queue = [];
+let current = null;                   // právě zpracovávaný povel (text bez hesla)
+let busyTimer = null;
+
+// Telefonní seznam načtený příkazem LIST
+const pb = { items: [], loading: false, devCount: null, stale: false };
+
+function log(text, cls) {
+  const t = new Date().toLocaleTimeString("cs-CZ");
+  const line = document.createElement("div");
+  line.className = cls || "";
+  line.textContent = t + "  " + text;
+  $("log").prepend(line);
+}
+
+function setConn(text, ok) {
+  $("conn").textContent = text;
+  $("conn").style.background = ok ? "rgba(255,255,255,.35)" : "rgba(0,0,0,.25)";
+}
+
+function topic(s) { return "iqgsm/" + cfg.imei + "/" + s; }
+
+function connect() {
+  if (client) { client.end(true); client = null; }
+  if (!/^\d{14,15}$/.test(cfg.imei)) { setConn("chybí IMEI", false); $("setup").open = true; return; }
+  setConn("připojuji…", false);
+  client = mqtt.connect(cfg.broker, {
+    clientId: "iqgsm-web-" + Math.random().toString(16).slice(2, 10),
+    clean: true, keepalive: 60, reconnectPeriod: 3000, connectTimeout: 10000
+  });
+  client.on("connect", () => {
+    setConn("připojeno", true);
+    client.subscribe(topic("resp"), { qos: 1 });
+    log("připojeno k brokeru, zařízení " + cfg.imei);
+    pump();
+  });
+  client.on("reconnect", () => setConn("připojuji…", false));
+  client.on("offline", () => setConn("offline", false));
+  client.on("error", e => log("chyba: " + e.message, "er"));
+  client.on("message", (t, payload) => onMessage(payload.toString()));
+}
+
+// ---------------------------------------------------------------------------
+// Odeslání povelů (fronta, timeout 10 s na odpověď / další část výpisu)
+// ---------------------------------------------------------------------------
+function send(text) {
+  queue.push({ text: text, psw: cfg.psw });   // heslo platné v okamžiku zadání
+  pump();
+}
+
+function pump() {
+  if (current || !queue.length) return;
+  if (!client || !client.connected) { log("nepřipojeno k brokeru – čeká " + queue.length + " povelů", "er"); return; }
+  const c = queue.shift();
+  current = c.text;
+  sentAt = Date.now();
+  client.publish(topic("cmd"), c.psw + " " + c.text, { qos: 1 });
+  log("→ " + c.text, "tx");
+  armTimeout();
+}
+
+function armTimeout() {
+  clearTimeout(busyTimer);
+  busyTimer = setTimeout(() => {
+    log("bez odpovědi: " + current, "er");
+    if (pb.loading) endList("výpis nedokončen (bez odpovědi)");
+    finish();
+  }, 10000);
+}
+
+function finish() {
+  clearTimeout(busyTimer);
+  current = null;
+  pump();
+}
+
+function onMessage(msg) {
+  let rtt = "";
+  if (sentAt) {
+    const ms = Date.now() - sentAt;
+    rtt = "  (" + (ms / 1000).toFixed(1) + " s)";
+    $("sRtt").textContent = (ms / 1000).toFixed(1) + " s";
+    sentAt = 0;
+  }
+  log("← " + msg + rtt, "rx");
+  if (msg.startsWith("ONLINE")) return;          // ohlášení po připojení zařízení, není odpověď
+  parseInfo(msg);
+
+  if (pb.loading && current === "LIST") {
+    if (msg.startsWith("Zadna ulozena cisla")) { endList(null); finish(); return; }
+    const re = /(\d+):(\+?\d+)/g;
+    let m;
+    while ((m = re.exec(msg)) !== null) pb.items.push({ pos: +m[1], num: m[2] });
+    renderList();
+    if (msg.endsWith(".")) { endList(null); finish(); }
+    else armTimeout();                            // čekat na další část výpisu
+    return;
+  }
+  if (current && current.startsWith("DEL ") && msg === "OK") {
+    const del = current.slice(4).split(/[,\s]+/).filter(Boolean);
+    pb.items = pb.items.filter(it => !del.some(d => sameNumber(d, it.num)));
+    renderList();
+  }
+  if (current && current.startsWith("ADD ") && msg === "OK") { pb.stale = true; renderList(); }
+  finish();
+}
+
+// Info: OUTPUT: on, INPUT: close, SIGNAL: 82%, TEL: 4/100,(R4.3.00,SN:905004)
+function parseInfo(msg) {
+  let m = msg.match(/OUTPUT:\s*(on|off)/i);
+  if (m) $("sOut").textContent = m[1].toLowerCase() === "on" ? "ZAP" : "VYP";
+  m = msg.match(/SIGNAL:\s*([\d-]+%?)/i);
+  if (m) $("sSig").textContent = m[1];
+  m = msg.match(/TEL:\s*(\d+)\/(\d+)/i);
+  if (m) { pb.devCount = +m[1]; pb.capacity = +m[2]; renderList(); }
+}
+
+function cmd(c) {
+  send(c);
+  if (c === "ON" || c === "OFF") send("INFO");   // ověřit skutečný stav
+}
+
+function cmdArg(c, id) {
+  const v = $(id).value.trim();
+  if (!c) { if (v) send(v); return; }
+  if (!v) { log("vyplň hodnotu pro " + c, "er"); return; }
+  send(c + " " + v);
+}
+
+// ---------------------------------------------------------------------------
+// Telefonní seznam
+// ---------------------------------------------------------------------------
+function loadList() {
+  pb.items = [];
+  pb.loading = true;
+  pb.stale = false;
+  pb.note = null;
+  renderList();
+  send("LIST");
+  send("INFO");                                  // počet čísel podle zařízení pro kontrolu
+}
+
+function endList(note) {
+  pb.loading = false;
+  pb.note = note;
+  renderList();
+}
+
+// Stejné číslo jako v zařízení (zjednodušeně): shoda posledních 9 číslic, krátká čísla celá
+function sameNumber(a, b) {
+  const da = a.replace(/\D/g, ""), db = b.replace(/\D/g, "");
+  if (da.length < 9 || db.length < 9) return da === db;
+  return da.slice(-9) === db.slice(-9);
+}
+
+function renderList() {
+  const q = $("pbSearch").value.replace(/[^\d+]/g, "");
+  const rows = pb.items.filter(it => !q || it.num.includes(q));
+  let info = pb.loading ? "Načítám… " + pb.items.length + " čísel"
+                        : (pb.items.length || pb.devCount !== null ? "Načteno " + pb.items.length + " čísel" : "");
+  if (pb.devCount !== null && !pb.loading && pb.items.length !== pb.devCount)
+    info += " – POZOR: zařízení hlásí " + pb.devCount + " (INFO)";
+  else if (pb.devCount !== null && !pb.loading)
+    info += " (kapacita " + pb.capacity + ")";
+  if (q) info += ", nalezeno " + rows.length;
+  if (pb.stale) info += " – seznam změněn, načti znovu";
+  if (pb.note) info += " – " + pb.note;
+  $("pbInfo").textContent = info;
+
+  const tbl = $("pbTable");
+  tbl.textContent = "";
+  if (!rows.length) return;
+  const t = document.createElement("table");
+  for (const it of rows) {
+    const tr = t.insertRow();
+    tr.insertCell().textContent = it.pos;
+    tr.cells[0].className = "pos";
+    tr.insertCell().textContent = it.num;
+    const td = tr.insertCell();
+    td.className = "act";
+    const b = document.createElement("button");
+    b.textContent = "Smazat";
+    b.onclick = () => { if (confirm("Smazat číslo " + it.num + "?")) send("DEL " + it.num); };
+    td.appendChild(b);
+  }
+  tbl.appendChild(t);
+}
+
+function changePsw() {
+  const v = $("newpsw").value.trim();
+  if (!/^\d{4}$/.test(v)) { log("heslo musí mít 4 číslice", "er"); return; }
+  send("PSW " + v);
+  cfg.psw = v;                        // další povely už s novým heslem
+  localStorage.setItem("iq_psw", v);
+  $("psw").value = v;
+}
+
+function saveAndConnect() {
+  cfg.imei = $("imei").value.trim();
+  cfg.psw = $("psw").value.trim() || "1234";
+  cfg.broker = $("broker").value.trim() || "wss://broker.hivemq.com:8884/mqtt";
+  localStorage.setItem("iq_imei", cfg.imei);
+  localStorage.setItem("iq_psw", cfg.psw);
+  localStorage.setItem("iq_broker", cfg.broker);
+  $("setup").open = false;
+  connect();
+}
+
+$("imei").value = cfg.imei;
+$("psw").value = cfg.psw;
+$("broker").value = cfg.broker;
+connect();
+
+// Zástupce na ploše / zkratka: index.html?cmd=ON | OFF | INFO provede povel hned po otevření
+// (odešle se po připojení k brokeru; heslo a IMEI z nastavení uloženého v tomto prohlížeči)
+const autoCmd = (new URLSearchParams(location.search).get("cmd") || "").toUpperCase();
+if (["ON", "OFF", "INFO"].includes(autoCmd)) {
+  document.title = "iQGSM " + autoCmd;
+  cmd(autoCmd);
+}
+</script>
+</body>
+</html>
