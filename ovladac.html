@@ -24,7 +24,23 @@
     display: flex; flex-direction: column; align-items: center;
     user-select: none; -webkit-user-select: none;
   }
-  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; padding: 24px 0 8px; }
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; padding: 20px 16px 8px; }
+
+  /* Decentní rámeček kolem ovladače */
+  .card {
+    width: 100%; max-width: 380px; padding: 18px 20px 22px;
+    display: flex; flex-direction: column; align-items: center;
+    background: linear-gradient(180deg, #1c2225, #171c1e);
+    border: 1px solid rgba(255,255,255,.08); border-radius: 28px;
+    box-shadow: 0 18px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .head { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
+  .brand { font-size: 15px; font-weight: 700; letter-spacing: .04em; color: var(--fg); }
+  .brand span { color: var(--muted); font-weight: 600; }
+  .conn { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); transition: background .3s; }
+  .conn.ok .dot { background: #3fbf68; box-shadow: 0 0 6px rgba(63,191,104,.6); }
+  .conn.bad .dot { background: #e0574f; }
 
   /* Stavová bublina nad tlačítkem: nepřipojeno / OTEVŘENO / ZAVŘENO */
   #bubble {
@@ -37,11 +53,11 @@
   #bubble.open  { background: linear-gradient(180deg, var(--green), var(--green-d)); }
   #bubble.close { background: linear-gradient(180deg, var(--red), var(--red-d)); }
   #bubble.hide  { visibility: hidden; }  /* stav zatím neznámý (R1 vstup nemá) – místo zůstává */
-  #upd { font-size: 12px; color: var(--muted); margin: 8px 0 26px; min-height: 15px; }
+  #upd { font-size: 12px; color: var(--muted); margin: 8px 0 22px; min-height: 15px; }
 
   /* Hlavní tlačítko: oblý obdélník */
   #btn {
-    width: 68vw; max-width: 300px; height: 150px;
+    width: 100%; max-width: 300px; height: 150px;
     border-radius: 28px; border: 0; color: #fff; cursor: pointer; position: relative;
     font-weight: 800; letter-spacing: .06em; font-size: clamp(28px, 9vw, 42px);
     background: linear-gradient(180deg, var(--red), var(--red-d));
@@ -58,17 +74,23 @@
   @keyframes pulse { from { opacity: 1; transform: scale(.98); } to { opacity: 0; transform: scale(1.05); } }
   @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
 
-  #msg { min-height: 20px; font-size: 14px; color: var(--muted); text-align: center; padding: 16px 20px 0; }
+  #msg { min-height: 18px; font-size: 14px; color: var(--muted); text-align: center; padding: 14px 4px 0; }
   .cfg { color: var(--muted); font-size: 15px; text-decoration: none; padding: 10px 20px 28px; }
   .cfg:active { color: var(--fg); }
 </style>
 </head>
 <body>
 <div class="stage">
-  <div id="bubble">nepřipojeno</div>
-  <div id="upd"></div>
-  <button id="btn" type="button">BRÁNA</button>
-  <div id="msg"></div>
+  <div class="card">
+    <div class="head">
+      <div class="brand">iQGSM</div>
+      <div id="conn" class="conn"><i class="dot"></i><span id="connText">připojuji…</span></div>
+    </div>
+    <div id="bubble" class="hide">—</div>
+    <div id="upd"></div>
+    <button id="btn" type="button">BRÁNA</button>
+    <div id="msg"></div>
+  </div>
 </div>
 <a class="cfg" href="index.html">Nastavení a správa zařízení ›</a>
 
@@ -118,7 +140,16 @@ function deviceOffline() {
   return missed >= OFFLINE_MISSED || (!online && Date.now() - offSince > OFFLINE_BROKER_MS);
 }
 
+function connInfo() {
+  // připojeno / připojuji… (prvních 5 s výpadku, bez rušivého přeblikávání) / nepřipojeno
+  const c = $("conn");
+  if (online)                              { $("connText").textContent = "připojeno";   c.className = "conn ok"; }
+  else if (Date.now() - offSince < 5000)   { $("connText").textContent = "připojuji…";  c.className = "conn"; }
+  else                                     { $("connText").textContent = "nepřipojeno"; c.className = "conn bad"; }
+}
+
 function bubble() {
+  connInfo();
   const b = $("bubble");
   if (deviceOffline())        { b.textContent = "zařízení off-line"; b.className = ""; }
   else if (input === "open")  { b.textContent = "OTEVŘENO"; b.className = "open"; }
