@@ -36,6 +36,7 @@
   }
   #bubble.open  { background: linear-gradient(180deg, var(--green), var(--green-d)); }
   #bubble.close { background: linear-gradient(180deg, var(--red), var(--red-d)); }
+  #bubble.hide  { visibility: hidden; }  /* stav zatím neznámý (R1 vstup nemá) – místo zůstává */
   #upd { font-size: 12px; color: var(--muted); margin: 8px 0 26px; min-height: 15px; }
 
   /* Hlavní tlačítko: oblý obdélník */
@@ -83,15 +84,24 @@ const cfg = {
 const CONFIRM_MS = 1000;      // zelená po potvrzení povelu
 const TIMEOUT_MS = 6000;      // bez odpovědi zařízení -> šedá
 const POLL_MS = 30000;        // pravidelné ověření stavu IN1 dotazem INFO (jen při otevřené stránce)
+const FAST_POLL_MS = 1000;    // po provedeném povelu ověřovat stav každou 1 s ...
+const FAST_WINDOW_MS = 30000; // ... po dobu 30 s (sledování otevírání brány)
 const INFO_WAIT_MS = 4000;    // max. čekání na odpověď INFO
+const OFFLINE_MISSED = 2;     // "zařízení off-line" po tolika dotazech INFO bez odpovědi za sebou
+const OFFLINE_BROKER_MS = 30000; // nebo po přerušení spojení se serverem delším než 30 s
+const KEY_IN = "iq_in1_" + cfg.imei;  // poslední známý stav IN1 (zobrazí se hned po otevření)
 
 let client = null;
 let online = false;           // spojení s brokerem
-let input = null;             // stav IN1: "open" / "close" / null (neznámý; R1 vstup nemá)
+let offSince = Date.now();    // od kdy je spojení s brokerem přerušené
+let missed = 0;               // dotazy INFO bez odpovědi za sebou
+let input = localStorage.getItem(KEY_IN);   // "open" / "close" / null (neznámý; R1 vstup nemá)
 let waiting = false;          // čeká se na potvrzení povelu tlačítka
 let timer = null;
 let infoPending = false;      // čeká se na odpověď INFO (zařízení zpracuje jen jeden povel)
 let infoTimer = null;
+let lastPoll = 0;
+let fastUntil = 0;
 let pressQueued = false;      // stisk během dotazu INFO se odešle po jeho odpovědi
 
 $("btn").textContent = cfg.label;
@@ -101,25 +111,32 @@ function topic(s) { return "iqgsm/" + cfg.imei + "/" + s; }
 function msg(text) { $("msg").textContent = text || ""; }
 
 // ---------------------------------------------------------------------------
-// Bublina: bez spojení "nepřipojeno", jinak stav IN1 (rozpojeno = OTEVŘENO, sepnuto = ZAVŘENO)
+// Bublina: stav IN1 (rozpojeno = OTEVŘENO, sepnuto = ZAVŘENO); během krátkého přepojení
+// zůstává poslední stav, "zařízení off-line" až při skutečném výpadku
 // ---------------------------------------------------------------------------
+function deviceOffline() {
+  return missed >= OFFLINE_MISSED || (!online && Date.now() - offSince > OFFLINE_BROKER_MS);
+}
+
 function bubble() {
   const b = $("bubble");
-  if (!online)                { b.textContent = "nepřipojeno"; b.className = ""; }
-  else if (input === "open")  { b.textContent = "OTEVŘENO";    b.className = "open"; }
-  else if (input === "close") { b.textContent = "ZAVŘENO";     b.className = "close"; }
-  else                        { b.textContent = "připojeno";   b.className = ""; }
+  if (deviceOffline())        { b.textContent = "zařízení off-line"; b.className = ""; }
+  else if (input === "open")  { b.textContent = "OTEVŘENO"; b.className = "open"; }
+  else if (input === "close") { b.textContent = "ZAVŘENO";  b.className = "close"; }
+  else                        { b.className = "hide"; }
 }
 
 function setInput(v) {
   input = v;
+  localStorage.setItem(KEY_IN, v);
   $("upd").textContent = "stav " + new Date().toLocaleTimeString("cs-CZ");
   bubble();
 }
 
 function setOnline(ok) {
+  if (ok === online) return;
   online = ok;
-  if (!ok) $("upd").textContent = "";
+  if (!ok) offSince = Date.now();
   bubble();
 }
 
@@ -138,7 +155,7 @@ function connect() {
   client.on("connect", () => {
     client.subscribe([topic("resp"), topic("state")], { qos: 1 });
     setOnline(true);
-    poll();
+    lastPoll = 0;                                 // hned ověřit stav
   });
   client.on("reconnect", () => setOnline(false));
   client.on("offline", () => setOnline(false));
@@ -147,6 +164,7 @@ function connect() {
 }
 
 function onMessage(t, m) {
+  missed = 0;                                     // zařízení žije
   if (t.endsWith("/state")) {                     // okamžitá změna IN1 ze zařízení
     if (m === "IN1:open") setInput("open");
     else if (m === "IN1:close") setInput("close");
@@ -155,33 +173,48 @@ function onMessage(t, m) {
   const inp = m.match(/INPUT:\s*(open|close)/i);   // odpověď INFO
   if (inp || m.startsWith("Info:")) {
     if (inp) setInput(inp[1].toLowerCase());
-    infoDone();
+    else bubble();
+    infoDone(true);
     return;
   }
-  if (!waiting) return;                           // jiné odpovědi (např. z hlavní stránky) nezajímají
+  if (!waiting) { bubble(); return; }             // jiné odpovědi (např. z hlavní stránky)
   if (m === "OK") done(true, "");
   else if (m === "ERROR") done(false, "Zařízení povel odmítlo (heslo?).");
 }
 
 // ---------------------------------------------------------------------------
-// Pravidelné ověření stavu (INFO), jen když je stránka vidět a nic jiného neběží
+// Pravidelné ověření stavu (INFO): 30 s, po provedeném povelu 30 s každou 1 s;
+// jen když je stránka vidět a nic jiného neběží
 // ---------------------------------------------------------------------------
 function poll() {
-  if (!online || waiting || infoPending || document.hidden) return;
   infoPending = true;
+  lastPoll = Date.now();
   client.publish(topic("cmd"), cfg.psw + " INFO", { qos: 1 });
-  infoTimer = setTimeout(infoDone, INFO_WAIT_MS);
+  infoTimer = setTimeout(() => infoDone(false), INFO_WAIT_MS);
 }
 
-function infoDone() {
+function infoDone(answered) {
   clearTimeout(infoTimer);
   if (!infoPending) return;
   infoPending = false;
+  if (!answered) { missed++; bubble(); }
   if (pressQueued) { pressQueued = false; press(); }
 }
 
-setInterval(poll, POLL_MS);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+setInterval(() => {
+  bubble();                                       // vyhodnocení výpadku
+  if (!online || waiting || infoPending || document.hidden) return;
+  const period = Date.now() < fastUntil ? FAST_POLL_MS : POLL_MS;
+  if (Date.now() - lastPoll >= period) poll();
+}, 250);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (!online) offSince = Date.now();             // po návratu do stránky dát čas na přepojení
+  missed = 0;
+  lastPoll = 0;                                   // hned ověřit stav
+  bubble();
+});
 
 // ---------------------------------------------------------------------------
 // Tlačítko: povel ON, potvrzení OK -> 1 s zelená
@@ -204,6 +237,7 @@ function done(ok, text) {
   if (ok) {
     $("btn").className = "ok";
     if (navigator.vibrate) navigator.vibrate(60);
+    fastUntil = Date.now() + FAST_WINDOW_MS;     // teď sledovat stav každou 1 s
     setTimeout(() => { if (!waiting) $("btn").className = ""; }, CONFIRM_MS);
   } else {
     fail();
@@ -216,6 +250,7 @@ function fail() {
 }
 
 $("btn").addEventListener("click", press);
+bubble();                                         // hned poslední známý stav
 connect();
 </script>
 </body>
