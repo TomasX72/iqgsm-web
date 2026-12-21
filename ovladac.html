@@ -55,8 +55,9 @@
   #bubble.open  { background: linear-gradient(180deg, var(--green), var(--green-d)); }
   #bubble.close { background: linear-gradient(180deg, var(--red), var(--red-d)); }
   #bubble.wait  {                        /* zjišťuji stav…: zařízení ještě neodpovědělo */
-    color: #f1dc9a; font-size: clamp(14px, 4.2vw, 17px); letter-spacing: .04em;
-    background: linear-gradient(180deg, #6b5c33, #4d4224); animation: breathe 1.6s ease-in-out infinite;
+    /* barva jako tečka "připojuji…", písmo jako info vpravo nahoře (tenké, 13 px); výška bubliny zůstává */
+    color: #2b2205; background: #e6b422; font-size: 13px; font-weight: 400; letter-spacing: normal;
+    line-height: 25px; animation: breathe 1.6s ease-in-out infinite;
   }
   @keyframes breathe { 50% { opacity: .65; } }
   #bubble.hide  { visibility: hidden; }  /* stav zatím neznámý (R1 vstup nemá) – místo zůstává */
