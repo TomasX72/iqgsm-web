@@ -43,7 +43,7 @@
 </style>
 </head>
 <body>
-<header><h1>iQGSM</h1><span id="conn">odpojeno</span></header>
+<header><h1>iQGSM</h1><span><a href="ovladac.html" style="color:#fff;margin-right:12px;font-size:14px">Ovladač ›</a><span id="conn">odpojeno</span></span></header>
 <main>
 
 <section>
@@ -150,6 +150,7 @@
     <div class="row" style="margin-top:10px"><input id="imei" type="tel" placeholder="IMEI zařízení (15 číslic)"></div>
     <div class="row"><input id="psw" type="password" inputmode="numeric" placeholder="heslo zařízení (1234)"></div>
     <div class="row"><input id="broker" placeholder="wss://broker.hivemq.com:8884/mqtt"></div>
+    <div class="row"><input id="label" maxlength="8" placeholder="název tlačítka v ovladači (max. 8 znaků), např. BRÁNA"></div>
     <div class="row"><button onclick="saveAndConnect()">Uložit a připojit</button></div>
     <p class="hint">IMEI najdeš ve výpisu RA1 (topic iqgsm/&lt;IMEI&gt;/cmd) nebo na štítku modulu.
       Zkušební veřejný broker: povely a heslo může vidět kdokoli, kdo zná IMEI – jen pro vývojovou desku!</p>
@@ -163,7 +164,8 @@ const $ = id => document.getElementById(id);
 const cfg = {
   imei: localStorage.getItem("iq_imei") || "",
   psw: localStorage.getItem("iq_psw") || "1234",
-  broker: localStorage.getItem("iq_broker") || "wss://broker.hivemq.com:8884/mqtt"
+  broker: localStorage.getItem("iq_broker") || "wss://broker.hivemq.com:8884/mqtt",
+  label: localStorage.getItem("iq_label") || "BRÁNA"
 };
 let client = null;
 let sentAt = 0;
@@ -373,6 +375,9 @@ function saveAndConnect() {
   localStorage.setItem("iq_imei", cfg.imei);
   localStorage.setItem("iq_psw", cfg.psw);
   localStorage.setItem("iq_broker", cfg.broker);
+  cfg.label = ($("label").value.trim() || "BRÁNA").slice(0, 8).toUpperCase();
+  localStorage.setItem("iq_label", cfg.label);
+  $("label").value = cfg.label;
   $("setup").open = false;
   connect();
 }
@@ -380,6 +385,7 @@ function saveAndConnect() {
 $("imei").value = cfg.imei;
 $("psw").value = cfg.psw;
 $("broker").value = cfg.broker;
+$("label").value = cfg.label;
 connect();
 
 // Zástupce na ploše / zkratka: index.html?cmd=ON | OFF | INFO provede povel hned po otevření

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14181a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>iQGSM ovladač</title>
+<!-- Zjednodušený ovladač: jedno tlačítko (povel ON = impulz relé podle TIMER) a stav vstupu IN1.
+     IMEI, heslo, broker a název tlačítka se berou z nastavení hlavní stránky (index.html). -->
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --red: #c62828; --red-d: #8e1c1c;
+    --green: #2e9d4f; --green-d: #1f6f37;
+    --grey: #5c6467; --grey-d: #3d4446;
+    --bg: #14181a; --fg: #f2f5f5; --muted: #8a9597;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    user-select: none; -webkit-user-select: none;
+  }
+  .top { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--grey); display: inline-block; margin-right: 8px; }
+  .dot.ok { background: var(--green); }
+  #connText { font-size: 13px; color: var(--muted); }
+  .top a { color: var(--muted); text-decoration: none; font-size: 22px; line-height: 1; padding: 4px; }
+
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; width: 100%; }
+
+  /* Bublina se stavem IN1 – stejný tvar světla a stínu jako tlačítko */
+  #bubble {
+    min-width: 58vmin; max-width: 300px; padding: 14px 26px; border-radius: 999px;
+    text-align: center; font-weight: 800; letter-spacing: .08em; font-size: clamp(18px, 6vmin, 26px);
+    color: #fff; background: radial-gradient(circle at 50% 30%, var(--grey), var(--grey-d));
+    box-shadow: 0 6px 18px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.18);
+    transition: background .3s;
+    visibility: hidden;                 /* R1 nemá vstup – bublina se ukáže až po prvním stavu */
+  }
+  #bubble.open  { background: radial-gradient(circle at 50% 30%, var(--green), var(--green-d)); }
+  #bubble.close { background: radial-gradient(circle at 50% 30%, var(--red), var(--red-d)); }
+
+  /* Hlavní tlačítko */
+  #btn {
+    width: 72vmin; height: 72vmin; max-width: 340px; max-height: 340px; border-radius: 50%; border: 0;
+    color: #fff; font-weight: 800; letter-spacing: .06em; font-size: clamp(26px, 11vmin, 52px);
+    background: radial-gradient(circle at 50% 30%, var(--red), var(--red-d));
+    box-shadow: 0 12px 30px rgba(0,0,0,.55), inset 0 3px 0 rgba(255,255,255,.18);
+    transition: background .25s, transform .08s;
+    position: relative; cursor: pointer;
+  }
+  #btn:active { transform: scale(.97); }
+  #btn.ok   { background: radial-gradient(circle at 50% 30%, var(--green), var(--green-d)); }
+  #btn.fail { background: radial-gradient(circle at 50% 30%, var(--grey), var(--grey-d)); animation: shake .35s; }
+  #btn.wait::after {                    /* pulzující kruh: povel odeslán, čeká se na potvrzení */
+    content: ""; position: absolute; inset: -10px; border-radius: 50%;
+    border: 4px solid rgba(255,255,255,.55); animation: pulse 1s ease-out infinite;
+  }
+  @keyframes pulse { from { opacity: 1; transform: scale(.96); } to { opacity: 0; transform: scale(1.08); } }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+
+  #msg { min-height: 20px; font-size: 14px; color: var(--muted); text-align: center; padding: 0 20px 28px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <span><span id="dot" class="dot"></span><span id="connText">připojuji…</span></span>
+  <a href="index.html" title="Nastavení">⚙</a>
+</div>
+
+<div class="stage">
+  <div id="bubble">—</div>
+  <button id="btn" type="button">BRÁNA</button>
+</div>
+<div id="msg"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cfg = {
+  imei: localStorage.getItem("iq_imei") || "",
+  psw: localStorage.getItem("iq_psw") || "1234",
+  broker: localStorage.getItem("iq_broker") || "wss://broker.hivemq.com:8884/mqtt",
+  label: localStorage.getItem("iq_label") || "BRÁNA"
+};
+const CONFIRM_MS = 1000;      // zelená po potvrzení povelu
+const TIMEOUT_MS = 6000;      // bez odpovědi zařízení -> šedá
+let client = null;
+let waiting = false;
+let timer = null;
+
+$("btn").textContent = cfg.label;
+document.title = cfg.label + " – iQGSM";
+
+function topic(s) { return "iqgsm/" + cfg.imei + "/" + s; }
+
+function setConn(text, ok) {
+  $("connText").textContent = text;
+  $("dot").className = "dot" + (ok ? " ok" : "");
+}
+
+function msg(text) { $("msg").textContent = text || ""; }
+
+function connect() {
+  if (!/^\d{14,15}$/.test(cfg.imei)) {
+    setConn("nenastaveno", false);
+    msg("Nejdřív v nastavení (⚙) zadej IMEI a heslo.");
+    return;
+  }
+  client = mqtt.connect(cfg.broker, {
+    clientId: "iqgsm-ovl-" + Math.random().toString(16).slice(2, 10),
+    clean: true, keepalive: 60, reconnectPeriod: 2000, connectTimeout: 10000
+  });
+  client.on("connect", () => {
+    setConn("připojeno", true);
+    client.subscribe([topic("resp"), topic("state")], { qos: 1 });
+  });
+  client.on("reconnect", () => setConn("připojuji…", false));
+  client.on("offline", () => setConn("offline", false));
+  client.on("message", (t, payload) => {
+    const m = payload.toString();
+    if (t.endsWith("/state")) { showInput(m); return; }
+    if (!waiting) return;                         // jiné odpovědi (např. z hlavní stránky) nezajímají
+    if (m === "OK") done(true, "");
+    else if (m === "ERROR") done(false, "Zařízení povel odmítlo (heslo?).");
+  });
+}
+
+// Stav vstupu IN1: rozpojený kontakt = OTEVŘENO (zelená), sepnutý = ZAVŘENO (červená)
+function showInput(m) {
+  const b = $("bubble");
+  if (m === "IN1:open")       { b.textContent = "OTEVŘENO"; b.className = "open"; }
+  else if (m === "IN1:close") { b.textContent = "ZAVŘENO";  b.className = "close"; }
+  else return;
+  b.style.visibility = "visible";
+}
+
+function press() {
+  if (waiting) return;
+  if (!client || !client.connected) { msg("Není spojení se serverem."); fail(); return; }
+  waiting = true;
+  msg("");
+  $("btn").className = "wait";
+  client.publish(topic("cmd"), cfg.psw + " ON", { qos: 1 });
+  timer = setTimeout(() => done(false, "Zařízení neodpovídá."), TIMEOUT_MS);
+}
+
+function done(ok, text) {
+  clearTimeout(timer);
+  waiting = false;
+  msg(text);
+  if (ok) {
+    $("btn").className = "ok";
+    if (navigator.vibrate) navigator.vibrate(60);
+    setTimeout(() => { if (!waiting) $("btn").className = ""; }, CONFIRM_MS);
+  } else {
+    fail();
+  }
+}
+
+function fail() {
+  $("btn").className = "fail";
+  setTimeout(() => { if (!waiting) $("btn").className = ""; }, 1500);
+}
+
+$("btn").addEventListener("click", press);
+connect();
+</script>
+</body>
+</html>
