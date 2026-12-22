@@ -73,6 +73,7 @@
     transition: background .25s, transform .08s;
   }
   #btn:active { transform: scale(.97); }
+  #btn.off  { background: linear-gradient(180deg, var(--grey), var(--grey-d)); }  /* zařízení zatím neodpovídá */
   #btn.ok   { background: linear-gradient(180deg, var(--green), var(--green-d)); }
   #btn.fail { background: linear-gradient(180deg, var(--grey), var(--grey-d)); animation: shake .35s; }
   #btn.wait::after {                    /* pulzující rámeček: povel odeslán, čeká se na potvrzení */
@@ -96,7 +97,7 @@
     </div>
     <div id="bubble" class="wait">zjišťuji stav…</div>
     <div id="upd"></div>
-    <button id="btn" type="button">BRÁNA</button>
+    <button id="btn" type="button" class="off">BRÁNA</button>
     <div id="msg"></div>
   </div>
 </div>
@@ -144,6 +145,7 @@ document.title = cfg.label + " – iQGSM";
 
 function topic(s) { return "iqgsm/" + cfg.imei + "/" + s; }
 function msg(text) { $("msg").textContent = text || ""; }
+function setBtn(c) { $("btn").className = c; bubble(); }   // stav tlačítka + vrátit šedou, pokud zařízení neodpovídá
 
 // ---------------------------------------------------------------------------
 // Bublina: stav IN1 (rozpojeno = OTEVŘENO, sepnuto = ZAVŘENO); dokud zařízení od otevření
@@ -176,6 +178,10 @@ function bubble() {
   else if (input === "open")  { b.textContent = "OTEVŘENO"; b.className = "open"; }
   else if (input === "close") { b.textContent = "ZAVŘENO";  b.className = "close"; }
   else                        { b.className = "hide"; }
+  // tlačítko: šedé, dokud zařízení neodpovídá (po otevření, výpadek); červené až on-line.
+  // Třídy ok/fail/wait při stisku přepíší className, "off" se sem vrátí při dalším vyhodnocení
+  const ready = online && seen && !deviceOffline();
+  $("btn").classList.toggle("off", !ready);
 }
 
 function setInput(v) {
@@ -308,7 +314,7 @@ function press() {
   if (!client.connected) {
     // spojení se právě obnovuje (např. po odemčení telefonu): povel odeslat hned po připojení
     pendingPress = true;
-    $("btn").className = "wait";
+    setBtn("wait");
     msg("připojuji…");
     client.reconnect();
     pressTimer = setTimeout(() => {
@@ -320,8 +326,8 @@ function press() {
   }
   waiting = true;
   msg("");
-  $("btn").className = "wait";
-  if (infoPending) { pressQueued = true; waiting = false; $("btn").className = "wait"; return; }
+  setBtn("wait");
+  if (infoPending) { pressQueued = true; waiting = false; setBtn("wait"); return; }
   client.publish(topic("cmd"), cfg.psw + " ON", { qos: 1 });
   timer = setTimeout(() => done(false, "Zařízení neodpovídá."), TIMEOUT_MS);
 }
@@ -331,18 +337,18 @@ function done(ok, text) {
   waiting = false;
   msg(text);
   if (ok) {
-    $("btn").className = "ok";
+    setBtn("ok");
     if (navigator.vibrate) navigator.vibrate(60);
     fastUntil = Date.now() + FAST_WINDOW_MS;     // teď sledovat stav každou 1 s
-    setTimeout(() => { if (!waiting) $("btn").className = ""; }, CONFIRM_MS);
+    setTimeout(() => { if (!waiting) setBtn(""); }, CONFIRM_MS);
   } else {
     fail();
   }
 }
 
 function fail() {
-  $("btn").className = "fail";
-  setTimeout(() => { if (!waiting) $("btn").className = ""; }, 1500);
+  setBtn("fail");
+  setTimeout(() => { if (!waiting) setBtn(""); }, 1500);
 }
 
 $("btn").addEventListener("click", press);
